@@ -1,0 +1,6 @@
+{
+  "name": "Azka Shop",
+  "description": "Aplikasi manajemen stok barang dan sistem kasir real-time toko kelontong dengan konversi satuan liter, kg, karungan, dan integrasi printer thermal.",
+  "requestFramePermissions": ["bluetooth", "serial"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

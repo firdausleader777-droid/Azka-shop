@@ -1,0 +1,372 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerEmail() {
+      return isEmailVerified() && request.auth.token.email == 'firdauss34m4n@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerEmail() || (isEmailVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    // Only call in single-doc create/update/get (never inside allow list)
+    function isActiveStaff() {
+      return isAdmin() || (
+        isEmailVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true
+      );
+    }
+
+    // Validation Helpers
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.role in ['owner', 'staff']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll(['storeId', 'storeName', 'address', 'phone', 'receiptFooter', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'storeName', 'address', 'phone', 'receiptFooter', 'updatedBy', 'updatedAt'])
+        && data.storeId == 'azka-shop'
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80
+        && data.address is string && data.address.size() <= 200
+        && data.phone is string && data.phone.size() <= 30
+        && data.receiptFooter is string && data.receiptFooter.size() <= 200
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSellUnit(unit) {
+      return unit is map
+        && unit.keys().hasAll(['id', 'label', 'unitType', 'conversionFactor', 'price'])
+        && unit.keys().hasOnly(['id', 'label', 'unitType', 'conversionFactor', 'price'])
+        && unit.id is string && unit.id.size() >= 1 && unit.id.size() <= 40
+        && unit.label is string && unit.label.size() >= 1 && unit.label.size() <= 40
+        && unit.unitType in ['kg', 'liter', 'karung', 'pcs']
+        && unit.conversionFactor is number && unit.conversionFactor > 0 && unit.conversionFactor <= 10000
+        && unit.price is number && unit.price >= 0 && unit.price <= 100000000;
+    }
+
+    function isValidSellUnitsList(units) {
+      return units is list
+        && units.size() >= 1
+        && units.size() <= 6
+        && isValidSellUnit(units[0])
+        && (units.size() < 2 || isValidSellUnit(units[1]))
+        && (units.size() < 3 || isValidSellUnit(units[2]))
+        && (units.size() < 4 || isValidSellUnit(units[3]))
+        && (units.size() < 5 || isValidSellUnit(units[4]))
+        && (units.size() < 6 || isValidSellUnit(units[5]));
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'storeId', 'sku', 'name', 'category', 'baseUnit',
+          'stockBase', 'minStockBase', 'costPricePerBase', 'sellUnits',
+          'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'sku', 'name', 'category', 'baseUnit',
+          'stockBase', 'minStockBase', 'costPricePerBase', 'sellUnits',
+          'isActive', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.storeId == 'azka-shop'
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 && data.sku.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.category in ['Beras & Biji', 'Minyak & Cairan', 'Gula & Tepung', 'Bumbu & Dapur', 'Minuman & Lainnya']
+        && data.baseUnit in ['kg', 'liter', 'pcs']
+        && data.stockBase is number && data.stockBase >= 0 && data.stockBase <= 1000000
+        && data.minStockBase is number && data.minStockBase >= 0 && data.minStockBase <= 100000
+        && data.costPricePerBase is number && data.costPricePerBase >= 0 && data.costPricePerBase <= 100000000
+        && isValidSellUnitsList(data.sellUnits)
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'storeId', 'receiptNumber', 'cashierId', 'cashierName', 'customerName',
+          'paymentMethod', 'subtotal', 'discount', 'totalAmount',
+          'amountPaid', 'changeAmount', 'itemCount', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'receiptNumber', 'cashierId', 'cashierName', 'customerName',
+          'paymentMethod', 'subtotal', 'discount', 'totalAmount',
+          'amountPaid', 'changeAmount', 'itemCount', 'status', 'deviceLabel', 'createdAt'
+        ])
+        && data.storeId == 'azka-shop'
+        && data.receiptNumber is string && data.receiptNumber.size() >= 4 && data.receiptNumber.size() <= 40 && data.receiptNumber.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.cashierId)
+        && data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 100
+        && data.customerName is string && data.customerName.size() <= 80
+        && data.paymentMethod in ['Tunai', 'QRIS', 'Transfer']
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000
+        && data.discount is number && data.discount >= 0 && data.discount <= data.subtotal
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000
+        && data.amountPaid is number && data.amountPaid >= data.totalAmount && data.amountPaid <= 1000000000
+        && data.changeAmount is number && data.changeAmount >= 0 && data.changeAmount <= 1000000000
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 100
+        && data.status in ['completed', 'voided']
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 40))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransactionItem(data, txId) {
+      return data.keys().hasAll([
+          'storeId', 'txId', 'cashierId', 'productId', 'productName',
+          'unitLabel', 'unitType', 'baseUnit', 'conversionFactor',
+          'quantity', 'baseQuantityDeducted', 'unitPrice', 'lineTotal'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'txId', 'cashierId', 'productId', 'productName',
+          'unitLabel', 'unitType', 'baseUnit', 'conversionFactor',
+          'quantity', 'baseQuantityDeducted', 'unitPrice', 'lineTotal'
+        ])
+        && data.storeId == 'azka-shop'
+        && isValidId(data.txId) && data.txId == txId
+        && isValidId(data.cashierId)
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40
+        && data.unitType in ['kg', 'liter', 'karung', 'pcs']
+        && data.baseUnit in ['kg', 'liter', 'pcs']
+        && data.conversionFactor is number && data.conversionFactor > 0 && data.conversionFactor <= 10000
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 100000
+        && data.baseQuantityDeducted is number && data.baseQuantityDeducted > 0 && data.baseQuantityDeducted <= 1000000
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000000
+        && data.lineTotal is number && data.lineTotal >= 0 && data.lineTotal <= 1000000000;
+    }
+
+    function isValidStockLog(data) {
+      return data.keys().hasAll([
+          'storeId', 'productId', 'productName', 'type', 'unitLabel',
+          'quantityInput', 'baseDelta', 'stockAfterBase', 'note',
+          'staffId', 'staffName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'storeId', 'productId', 'productName', 'type', 'unitLabel',
+          'quantityInput', 'baseDelta', 'stockAfterBase', 'note',
+          'staffId', 'staffName', 'deviceLabel', 'createdAt'
+        ])
+        && data.storeId == 'azka-shop'
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.type in ['restock', 'sale', 'adjustment']
+        && data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40
+        && data.quantityInput is number && data.quantityInput >= -100000 && data.quantityInput <= 100000
+        && data.baseDelta is number && data.baseDelta >= -1000000 && data.baseDelta <= 1000000
+        && data.stockAfterBase is number && data.stockAfterBase >= 0 && data.stockAfterBase <= 1000000
+        && data.note is string && data.note.size() <= 160
+        && isValidId(data.staffId)
+        && data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 40))
+        && data.createdAt is timestamp;
+    }
+
+    // Collection: /users/{userId}
+    match /users/{userId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isEmailVerified() && (resource.data.uid == request.auth.uid || isOwnerEmail());
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ((incoming().role == 'staff' && incoming().isActive == true) || isOwnerEmail());
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'isActive', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().isActive == existing().isActive && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Collection: /admins/{userId}
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(userId) && (isOwner(userId) || isOwnerEmail());
+      allow list: if isOwnerEmail() && resource.data.uid is string;
+      allow create: if isOwnerEmail()
+        && isValidId(userId)
+        && incoming().keys().hasAll(['uid', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'createdAt'])
+        && isValidId(incoming().uid)
+        && incoming().uid == userId
+        && incoming().createdAt is timestamp
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Collection: /storeSettings/{settingId}
+    match /storeSettings/{settingId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(settingId);
+      allow list: if isSignedIn() && isEmailVerified() && resource.data.storeId == 'azka-shop';
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidStoreSettings(incoming())
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidStoreSettings(incoming())
+        && incoming().storeId == existing().storeId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'address', 'phone', 'receiptFooter', 'updatedBy', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // Collection: /products/{productId}
+    match /products/{productId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(productId);
+      allow list: if isSignedIn() && isEmailVerified() && resource.data.storeId == 'azka-shop';
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isActiveStaff();
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().storeId == existing().storeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isActiveStaff()
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['stockBase', 'updatedBy', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'baseUnit', 'stockBase', 'minStockBase', 'costPricePerBase', 'sellUnits', 'isActive', 'updatedBy', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isEmailVerified() && isValidId(productId) && isAdmin();
+    }
+
+    // Collection: /transactions/{txId}
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(txId) && (existing().cashierId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && isEmailVerified() && (resource.data.cashierId == request.auth.uid || isOwnerEmail());
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(txId)
+        && isValidTransaction(incoming())
+        && incoming().cashierId == request.auth.uid
+        && incoming().status == 'completed'
+        && incoming().createdAt == request.time
+        && isActiveStaff();
+      allow update: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(txId)
+        && isValidTransaction(incoming())
+        && existing().status != 'voided'
+        && incoming().storeId == existing().storeId
+        && incoming().receiptNumber == existing().receiptNumber
+        && incoming().cashierId == existing().cashierId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        && isAdmin();
+      allow delete: if false;
+
+      // Subcollection: /transactions/{txId}/items/{itemId}
+      match /items/{itemId} {
+        allow get: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(txId)
+          && isValidId(itemId)
+          && (get(/databases/$(database)/documents/transactions/$(txId)).data.cashierId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isEmailVerified() && (resource.data.cashierId == request.auth.uid || isOwnerEmail());
+        allow create: if isSignedIn()
+          && isEmailVerified()
+          && isValidId(txId)
+          && isValidId(itemId)
+          && isValidTransactionItem(incoming(), txId)
+          && incoming().cashierId == request.auth.uid
+          && isActiveStaff()
+          && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+          && existsAfter(/databases/$(database)/documents/transactions/$(txId))
+          && getAfter(/databases/$(database)/documents/transactions/$(txId)).data.cashierId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // Collection: /stockLogs/{logId}
+    match /stockLogs/{logId} {
+      allow get: if isSignedIn() && isEmailVerified() && isValidId(logId) && (existing().staffId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && isEmailVerified() && (resource.data.staffId == request.auth.uid || isOwnerEmail());
+      allow create: if isSignedIn()
+        && isEmailVerified()
+        && isValidId(logId)
+        && isValidStockLog(incoming())
+        && incoming().staffId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isActiveStaff()
+        && existsAfter(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update, delete: if false;
+    }
+
+    // Connection test document
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+    }
+  }
+}
